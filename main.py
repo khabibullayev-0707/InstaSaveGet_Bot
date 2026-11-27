@@ -238,6 +238,10 @@ ERROR_TEXTS = {
         "⏱ Bu audio 30 daqiqadan uzun.\n"
         "Bot faqat 30 daqiqagacha bo'lgan musiqani yuboradi."
     ),
+    "geo_blocked": (
+        "🌍 Sayt bu postni bot serveri joylashgan mamlakatga ko'rsatmayapti.\n"
+        "Boshqa post bilan urinib ko'ring."
+    ),
     "no_audio": "🔇 Bu videoda ovoz yo'q.",
     "live": "🔴 Jonli efirni yuklab bo'lmaydi.",
     "unknown": (
@@ -292,6 +296,12 @@ def classify_download_error(message: str) -> str:
     # O'chirilgan va yopiq postlar uchun Instagram bir xil javob beradi
     if "empty media response" in text:
         return "restricted"
+
+    # TikTok va boshqalar postni ba'zi mamlakatlar yoki serverlar uchun yopadi
+    if any(word in text for word in (
+        "ip address is blocked", "not available in your country", "geo restrict", "geo-restrict",
+    )):
+        return "geo_blocked"
 
     # YouTube server manzilini shubhali deb topganda shunday javob beradi
     if "not a bot" in text:
