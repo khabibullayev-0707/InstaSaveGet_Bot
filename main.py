@@ -23,6 +23,8 @@ import requests
 import yt_dlp
 from dotenv import load_dotenv
 from telegram import (
+    BotCommand,
+    BotCommandScopeChat,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     InputMediaPhoto,
@@ -2208,7 +2210,41 @@ BROADCAST_DELAY = 0.05  # Telegram cheklovi: sekundiga ~30 xabar
 
 
 def is_admin(update: Update) -> bool:
-    return bool(update.effective_user) and update.effective_user.id in ADMIN_IDS
+    user = update.effective_user
+    allowed = bool(user) and user.id in ADMIN_IDS
+
+    if user and not allowed and update.effective_message and update.effective_message.text:
+        # Sozlashda yordam beradi: kim admin buyrug'ini yozgani logda ko'rinadi
+        log.info("Admin buyrug'i rad etildi (ID %s, adminlar: %s)", user.id, sorted(ADMIN_IDS))
+
+    return allowed
+
+
+PUBLIC_COMMANDS = [
+    ("start", "Botni ishga tushirish"),
+    ("id", "Telegram ID raqamingiz"),
+]
+
+ADMIN_COMMANDS = PUBLIC_COMMANDS + [
+    ("stats", "Statistika"),
+    ("xabar", "Hammaga xabar yuborish"),
+    ("bekor", "Xabar tarqatishni bekor qilish"),
+]
+
+
+async def setup_command_menu(bot) -> None:
+    """Telegram'dagi "/" menyusi: hammaga oddiy buyruqlar, adminlarga qo'shimchalari."""
+    try:
+        await bot.set_my_commands([BotCommand(*item) for item in PUBLIC_COMMANDS])
+
+        for admin_id in ADMIN_IDS:
+            await bot.set_my_commands(
+                [BotCommand(*item) for item in ADMIN_COMMANDS],
+                scope=BotCommandScopeChat(admin_id),
+            )
+
+    except Exception as error:
+        log.warning("Buyruqlar menyusini o'rnatib bo'lmadi: %s", error)
 
 
 async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2563,9 +2599,37 @@ async def cache_cleaner():
         await asyncio.sleep(60 * 30)
 
 
+WATCHED_FILES = (os.path.abspath(__file__), os.path.join(BASE_DIR, ".env"))
+
+
+def file_versions() -> dict:
+    return {path: os.path.getmtime(path) for path in WATCHED_FILES if os.path.exists(path)}
+
+
+async def restart_on_change(application: Application):
+    """Kod yoki .env yangilansa, botni to'xtatadi: hosting uni yangi fayllar bilan qayta yoqadi.
+
+    Hostingda bot boshqa serverda ishlaydi, shuning uchun SSH orqali uni to'xtatib bo'lmaydi.
+    """
+    started = file_versions()
+
+    while True:
+        await asyncio.sleep(30)
+
+        if file_versions() != started:
+            log.info("Kod yoki sozlama yangilandi, bot qayta ishga tushadi")
+            application.stop_running()
+            return
+
+
 async def post_init(application: Application):
     # Vazifaga havola saqlanadi, aks holda u xotiradan o'chib ketishi mumkin
     application.bot_data["cache_cleaner"] = asyncio.create_task(cache_cleaner())
+    log.info("Adminlar: %s", sorted(ADMIN_IDS) or "yo'q")
+
+    if webhook_settings():
+        application.bot_data["restart_watcher"] = asyncio.create_task(restart_on_change(application))
+    await setup_command_menu(application.bot)
 
 
 # =========================================================
