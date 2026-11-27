@@ -1,16 +1,32 @@
 # InstaSaveGet Bot
 
-Instagram, YouTube va Facebook'dan video hamda musiqa yuklab beruvchi Telegram bot.
+Instagram, YouTube, TikTok, Facebook, Pinterest va X (Twitter) dan video, rasm
+hamda musiqa yuklab beruvchi Telegram bot.
 
 ## Imkoniyatlar
 
-- **Video yuklash**: Instagram, YouTube (Shorts ham) yoki Facebook havolasi
-  yuborilsa, bot videoni yuklab beradi.
+- **Video va rasm yuklash**: Instagram, YouTube (Shorts ham), TikTok, Facebook,
+  Pinterest yoki X havolasi yuborilsa, bot videoni yoki rasmni yuklab beradi.
+- **Karusel**: bir nechta rasm yoki videodan iborat Instagram va X postlari
+  bitta albom bo'lib keladi (10 tagacha).
+- **Sifat tanlash**: YouTube havolasida avval 360p, 720p yoki faqat MP3
+  tugmalari chiqadi. Shorts esa darhol yuklanadi.
 - **«🎵 Musiqa» tugmasi**: har bir video tagida turadi; bosilsa, o'sha
   videoning ovozi MP3 bo'lib keladi.
 - **Qo'shiq qidirish**: ijrochi ismi, qo'shiq nomi yoki matnidan parcha
   yozilsa, bot 10 tadan natija ko'rsatadi (⬅️ ➡️ bilan sahifalanadi).
   Tanlangan qo'shiq MP3 bo'lib keladi.
+- **«📝 Qo'shiq matni» tugmasi**: har bir MP3 tagida turadi; matn ochiq
+  [lrclib.net](https://lrclib.net) bazasidan olinadi.
+- **Ovozli qidiruv**: ovozli xabar yuborilsa, bot yangrab turgan qo'shiqni
+  taniydi (AudD) yoki aytilgan nom va so'zlarni matnga aylantirib (Groq
+  Whisper) qidiradi. Kalitlar berilmasa, bu imkoniyat o'chiq turadi.
+- **Admin uchun**: `/stats` statistika, `/xabar` barcha foydalanuvchilarga
+  xabar tarqatish (`/bekor` bekor qiladi). O'z Telegram ID'ingizni `/id`
+  buyrug'i ko'rsatadi.
+
+Statistika uchun faqat foydalanuvchining Telegram ID raqami va oxirgi kirish
+vaqti saqlanadi (`data/stats.json`); ism va xabar matnlari yozilmaydi.
 
 ## O'rnatish
 
