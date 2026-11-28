@@ -4,6 +4,7 @@
 # Bot ishlaganda yaratiladigan fayllar
 cache/
 downloads/
+data/
 
 # Python
 __pycache__/
