@@ -21,12 +21,14 @@ hamda musiqa yuklab beruvchi Telegram bot.
 - **Ovozli qidiruv**: ovozli xabar yuborilsa, bot yangrab turgan qo'shiqni
   taniydi (AudD) yoki aytilgan nom va so'zlarni matnga aylantirib (Groq
   Whisper) qidiradi. Kalitlar berilmasa, bu imkoniyat o'chiq turadi.
-- **Admin uchun**: `/stats` statistika, `/xabar` barcha foydalanuvchilarga
-  xabar tarqatish (`/bekor` bekor qiladi). O'z Telegram ID'ingizni `/id`
-  buyrug'i ko'rsatadi.
+- **Admin uchun**: `/stats` statistika, `/oxirgi` oxirgi yuklangan 20 ta
+  video yoki qo'shiq (havolasi bilan), `/top` eng ko'p yuklanganlar,
+  `/xabar` barcha foydalanuvchilarga xabar tarqatish (`/bekor` bekor qiladi).
+  O'z Telegram ID'ingizni `/id` buyrug'i ko'rsatadi.
 
 Statistika uchun faqat foydalanuvchining Telegram ID raqami va oxirgi kirish
 vaqti saqlanadi (`data/stats.json`); ism va xabar matnlari yozilmaydi.
+Yuklashlar ro'yxatida qaysi video yuklangani bor, lekin uni kim yuklagani yo'q.
 
 ## O'rnatish
 
