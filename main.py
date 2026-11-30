@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import html
 import ipaddress
 import json
 import logging
@@ -16,7 +17,7 @@ import sysconfig
 import time
 import uuid
 from contextlib import ExitStack, asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
@@ -49,6 +50,9 @@ from telegram.ext import (
 load_dotenv()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+
+# Admin oynasidagi vaqtlar shu mintaqada ko'rsatiladi (O'zbekiston: UTC+5)
+LOCAL_TZ = timezone(timedelta(hours=int(os.getenv("TZ_OFFSET_HOURS", "5"))))
 
 # Statistika va xabar tarqatish faqat shu Telegram ID egalariga ochiq.
 # O'z ID'ingizni bilish uchun botga /id yuboring.
@@ -624,19 +628,23 @@ def update_media(key: str, **fields) -> None:
 
 STATS_DAYS = 30
 
+# Admin oynasi uchun: oxirgi yuklashlar va eng ko'p yuklanganlar
+RECENT_LIMIT = 100
+TOP_LIMIT = 500
+
 
 class Stats:
     def __init__(self, path: str):
         self.path = path
-        self.data = {"users": {}, "counts": {}, "daily": {}}
+        self.data = {"users": {}, "counts": {}, "daily": {}, "recent": [], "top": {}}
 
         try:
             with open(path, "r", encoding="utf-8") as file:
                 loaded = json.load(file)
 
             if isinstance(loaded, dict):
-                for name in self.data:
-                    if isinstance(loaded.get(name), dict):
+                for name, default in self.data.items():
+                    if isinstance(loaded.get(name), type(default)):
                         self.data[name] = loaded[name]
 
         except FileNotFoundError:
@@ -659,7 +667,7 @@ class Stats:
 
     @staticmethod
     def today() -> str:
-        return datetime.now().strftime("%Y-%m-%d")
+        return datetime.now(LOCAL_TZ).strftime("%Y-%m-%d")
 
     def touch(self, user_id) -> None:
         """Foydalanuvchi botdan foydalandi."""
@@ -679,7 +687,7 @@ class Stats:
         elif changed:
             self.save()
 
-    def count(self, name: str) -> None:
+    def count(self, name: str, save: bool = True) -> None:
         counts = self.data["counts"]
         counts[name] = counts.get(name, 0) + 1
 
@@ -690,6 +698,27 @@ class Stats:
         # Eski kunlar o'chiriladi
         for old in sorted(daily)[:-STATS_DAYS]:
             daily.pop(old, None)
+
+        if save:
+            self.save()
+
+    def add_download(self, platform: str, kind: str, url: str, title: str, performer: str) -> None:
+        """Qaysi video yoki qo'shiq yuklanganini yozadi. Kim yuklagani yozilmaydi."""
+        now = int(time.time())
+        item = {"platform": platform, "kind": kind, "url": url, "title": title, "performer": performer}
+
+        recent = self.data["recent"]
+        recent.append({**item, "t": now})
+        del recent[:-RECENT_LIMIT]
+
+        top = self.data["top"]
+        record = top.setdefault(f"{kind} {url}", {"count": 0})
+        record.update(item, last=now)
+        record["count"] += 1
+
+        if len(top) > TOP_LIMIT:
+            for name, _ in sorted(top.items(), key=lambda pair: (pair[1]["count"], pair[1]["last"]))[:len(top) - TOP_LIMIT]:
+                top.pop(name, None)
 
         self.save()
 
@@ -751,6 +780,72 @@ class Stats:
             f"🎙 Ovozli qidiruv: {number(counts.get('voice', 0))}\n"
             f"📝 Qo'shiq matni: {number(counts.get('lyrics', 0))}"
         )
+
+
+KIND_ICONS = {"video": "🎬", "album": "🖼", "photo": "🖼", "audio": "🎵", "image": "🖼"}
+
+
+def record_download(platform: str, kind: str, url: str, key: str = None) -> None:
+    entry = (media_db.get(key) or {}) if key else {}
+
+    if kind == "video" and entry.get("album"):
+        kind = "album"
+    elif kind == "video" and entry.get("kind") == "photo":
+        kind = "photo"
+
+    stats.count("audio" if kind == "audio" else f"download:{platform}", save=False)
+    stats.add_download(
+        platform, kind, url, entry.get("title") or "", entry.get("performer") or "",
+    )
+
+
+def download_label(item: dict) -> str:
+    title = item.get("title") or ""
+    performer = item.get("performer") or ""
+
+    if performer and title and performer.lower() not in title.lower():
+        title = f"{performer} — {title}"
+
+    return shorten(title or "nomsiz", 60)
+
+
+def download_line(item: dict) -> str:
+    icon = KIND_ICONS.get(item.get("kind"), "📥")
+    site = PLATFORM_NAMES.get(item.get("platform"), item.get("platform") or "")
+    link = f'<a href="{html.escape(item.get("url") or "", quote=True)}">{html.escape(download_label(item), quote=False)}</a>'
+    return f"{icon} {html.escape(site, quote=False)} · {link}"
+
+
+def recent_report(limit: int = 20) -> str:
+    items = stats.data["recent"][-limit:][::-1]
+
+    if not items:
+        return "🕒 Hali hech narsa yuklanmagan."
+
+    lines = [f"🕒 Oxirgi {len(items)} ta yuklash\n"]
+
+    for number, item in enumerate(items, 1):
+        when = datetime.fromtimestamp(item.get("t", 0), LOCAL_TZ).strftime("%d.%m %H:%M")
+        lines.append(f"{number}. {when} · {download_line(item)}")
+
+    return "\n".join(lines)
+
+
+def top_report(limit: int = 15) -> str:
+    items = sorted(
+        stats.data["top"].values(),
+        key=lambda record: (-record.get("count", 0), -record.get("last", 0)),
+    )[:limit]
+
+    if not items:
+        return "🔥 Hali hech narsa yuklanmagan."
+
+    lines = [f"🔥 Eng ko'p yuklangan {len(items)} ta\n"]
+
+    for number, item in enumerate(items, 1):
+        lines.append(f"{number}. {download_line(item)} — {item.get('count', 0)} marta")
+
+    return "\n".join(lines)
 
 
 PLATFORM_NAMES = {
@@ -1679,7 +1774,7 @@ async def deliver_video(bot, chat_id, url: str, platform: str, status, quality: 
 
                 else:
                     log.info("Albom file_id keshidan yuborildi: %s", url)
-                    stats.count(f"download:{platform}")
+                    record_download(platform, "video", url, key)
                     await safe_delete(status)
                     return
 
@@ -1702,7 +1797,7 @@ async def deliver_video(bot, chat_id, url: str, platform: str, status, quality: 
                     if not entry.get("url"):
                         update_media(key, url=url)
 
-                    stats.count(f"download:{platform}")
+                    record_download(platform, "video", url, key)
                     await safe_delete(status)
                     return
 
@@ -1739,7 +1834,7 @@ async def deliver_video(bot, chat_id, url: str, platform: str, status, quality: 
                 for path, _ in items:
                     remove_file(path)
 
-        stats.count(f"download:{platform}")
+        record_download(platform, "video", url, key)
         await safe_delete(status)
 
     except DownloadFailed as error:
@@ -1802,7 +1897,7 @@ async def deliver_audio(bot, chat_id, key: str, url: str) -> None:
 
                 else:
                     log.info("Musiqa file_id keshidan yuborildi: %s", url)
-                    stats.count("audio")
+                    record_download(detect_platform(url) or "youtube", "audio", url, key)
                     return
 
             status = await bot.send_message(chat_id, "⏳")
@@ -1838,7 +1933,7 @@ async def deliver_audio(bot, chat_id, key: str, url: str) -> None:
             )
             update_media(key, url=url, audio_id=audio_id, **meta)
 
-        stats.count("audio")
+        record_download(detect_platform(url) or "youtube", "audio", url, key)
         await safe_delete(status)
 
     except DownloadFailed as error:
@@ -1914,7 +2009,8 @@ async def handle_image(update: Update, context: ContextTypes.DEFAULT_TYPE, url: 
     try:
         filepath = await asyncio.to_thread(download_image_sync, url)
         await send_file(context.bot, message.chat_id, filepath, "✅ Rasm tayyor!")
-        stats.count("download:image")
+        stats.count("download:image", save=False)
+        stats.add_download("image", "image", url, "Rasm havolasi", "")
         await safe_delete(status)
 
     except DownloadFailed as error:
@@ -2227,6 +2323,8 @@ PUBLIC_COMMANDS = [
 
 ADMIN_COMMANDS = PUBLIC_COMMANDS + [
     ("stats", "Statistika"),
+    ("oxirgi", "Oxirgi yuklangan videolar"),
+    ("top", "Eng ko'p yuklanganlar"),
     ("xabar", "Hammaga xabar yuborish"),
     ("bekor", "Xabar tarqatishni bekor qilish"),
 ]
@@ -2254,9 +2352,44 @@ async def show_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text(f"🆔 Sizning Telegram ID raqamingiz: {user.id}")
 
 
+ADMIN_VIEWS = {
+    "stats": lambda: (stats.report(), None),
+    "recent": lambda: (recent_report(), "HTML"),
+    "top": lambda: (top_report(), "HTML"),
+}
+
+
+def admin_markup():
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("📊 Statistika", callback_data="adm:stats"),
+        InlineKeyboardButton("🕒 Oxirgilar", callback_data="adm:recent"),
+        InlineKeyboardButton("🔥 Top", callback_data="adm:top"),
+    ]])
+
+
+async def send_admin_view(update: Update, view: str) -> None:
+    if not is_admin(update):
+        return
+
+    text, parse_mode = ADMIN_VIEWS[view]()
+    await update.effective_message.reply_text(
+        text,
+        parse_mode=parse_mode,
+        reply_markup=admin_markup(),
+        link_preview_options=LinkPreviewOptions(is_disabled=True),
+    )
+
+
 async def show_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if is_admin(update):
-        await update.effective_message.reply_text(stats.report())
+    await send_admin_view(update, "stats")
+
+
+async def show_recent(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await send_admin_view(update, "recent")
+
+
+async def show_top(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await send_admin_view(update, "top")
 
 
 async def start_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2536,6 +2669,30 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await run_job(update, notify, deliver_lyrics, context.bot, chat.id, data[3:])
         return
 
+    # --- Admin oynasi: statistika / oxirgilar / top ---
+    if data.startswith("adm:"):
+        view = data[4:]
+
+        if not is_admin(update) or view not in ADMIN_VIEWS:
+            await safe_answer(query)
+            return
+
+        await safe_answer(query)
+        text, parse_mode = ADMIN_VIEWS[view]()
+
+        try:
+            await query.edit_message_text(
+                text,
+                parse_mode=parse_mode,
+                reply_markup=admin_markup(),
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
+            )
+        except BadRequest as error:
+            if "not modified" not in str(error).lower():
+                log.warning("Admin oynasini yangilab bo'lmadi: %s", error)
+
+        return
+
     # --- Xabar tarqatishni tasdiqlash (faqat admin) ---
     if data.startswith("bc:"):
         if not is_admin(update):
@@ -2687,6 +2844,8 @@ def main():
     application.add_handler(CommandHandler(["start", "help"], start))
     application.add_handler(CommandHandler("id", show_id))
     application.add_handler(CommandHandler("stats", show_stats))
+    application.add_handler(CommandHandler("oxirgi", show_recent))
+    application.add_handler(CommandHandler("top", show_top))
     application.add_handler(CommandHandler("xabar", start_broadcast))
     application.add_handler(CommandHandler("bekor", cancel_broadcast))
     application.add_handler(CallbackQueryHandler(handle_callback))
