@@ -13,6 +13,9 @@ hamda musiqa yuklab beruvchi Telegram bot.
   tugmalari chiqadi. Shorts esa darhol yuklanadi.
 - **«🎵 Musiqa» tugmasi**: har bir video tagida turadi; bosilsa, o'sha
   videoning ovozi MP3 bo'lib keladi.
+- **Dumaloq video**: botga oddiy video yuborilsa (20 MB gacha) yoki yuklangan
+  video tagidagi «⚪️ Dumaloq» tugmasi bosilsa, dumaloq video bo'lib keladi.
+  1 daqiqadan uzun videoning birinchi daqiqasi olinadi.
 - **Qo'shiq qidirish**: ijrochi ismi, qo'shiq nomi yoki matnidan parcha
   yozilsa, bot 10 tadan natija ko'rsatadi (⬅️ ➡️ bilan sahifalanadi).
   Tanlangan qo'shiq MP3 bo'lib keladi.
