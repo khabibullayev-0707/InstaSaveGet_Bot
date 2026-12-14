@@ -96,6 +96,13 @@ DEFAULT_QUALITY = "720"
 VOICE_MAX_SECONDS = 30
 VOICE_MAX_FILE = 20 * 1024 * 1024
 
+# Dumaloq video: Telegram 1 daqiqagacha va kvadrat shaklda qabul qiladi
+ROUND_MAX_SECONDS = 60
+ROUND_SIZE = 384
+
+# Bot foydalanuvchidan 20 MB dan katta faylni yuklab ololmaydi (Bot API cheklovi)
+MAX_INCOMING_FILE = 20 * 1024 * 1024
+
 # Qo'shiq matni (lrclib.net — ochiq, kalitsiz baza)
 LYRICS_API = "https://lrclib.net/api"
 HTTP_USER_AGENT = "InstaSaveGet-Bot/1.0"
@@ -280,6 +287,8 @@ START_TEXT = (
     "📥 Men video va musiqa yuklab beraman.\n\n"
     f"🎬 Video va rasm: {SUPPORTED_SITES_TEXT} havolasini yuboring.\n"
     "🎵 Musiqa: video tagidagi «🎵 Musiqa» tugmasini bosing.\n"
+    "⚪️ Dumaloq video: menga oddiy video yuboring yoki yuklangan video "
+    "tagidagi «⚪️ Dumaloq» tugmasini bosing (1 daqiqagacha).\n"
     "🔎 Qidiruv: ijrochi ismi, qo'shiq nomi yoki matnidan parcha yozing."
 )
 
@@ -778,7 +787,8 @@ class Stats:
             f"🔎 Qidiruv: {number(counts.get('search', 0))} "
             f"(bugun {number(today_value('search'))})\n"
             f"🎙 Ovozli qidiruv: {number(counts.get('voice', 0))}\n"
-            f"📝 Qo'shiq matni: {number(counts.get('lyrics', 0))}"
+            f"📝 Qo'shiq matni: {number(counts.get('lyrics', 0))}\n"
+            f"⚪️ Dumaloq video: {number(counts.get('round', 0))}"
         )
 
 
@@ -1597,12 +1607,13 @@ def detect_kind(filepath: str) -> str:
 
 
 def music_markup(key: str, kind: str):
-    """Video tagidagi «Musiqa» tugmasi."""
+    """Video tagidagi «Musiqa» va «Dumaloq» tugmalari."""
     if kind != "video":
         return None
 
     return InlineKeyboardMarkup([[
         InlineKeyboardButton("🎵 Musiqa", callback_data=f"mus:{key}"),
+        InlineKeyboardButton("⚪️ Dumaloq", callback_data=f"rnd:{key}"),
     ]])
 
 
@@ -2314,6 +2325,180 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE, media
 
 
 # =========================================================
+# DUMALOQ VIDEO
+# =========================================================
+
+# Videoni qayta kodlash serverni band qiladi, shuning uchun bittadan bajariladi
+round_slots = asyncio.Semaphore(1)
+
+
+def make_round_sync(source: str, target: str) -> None:
+    """Videoning o'rtasidan kvadrat kesib, 1 daqiqagacha qisqartiradi."""
+    if not FFMPEG_PATH:
+        raise DownloadFailed("unknown")
+
+    command = [
+        FFMPEG_PATH, "-y", "-loglevel", "error",
+        "-i", source,
+        "-t", str(ROUND_MAX_SECONDS),
+        "-map", "0:v:0", "-map", "0:a:0?",
+        "-vf", (
+            "crop='min(iw,ih)':'min(iw,ih)',"
+            f"scale={ROUND_SIZE}:{ROUND_SIZE},setsar=1,fps=30,format=yuv420p"
+        ),
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "27",
+        "-c:a", "aac", "-b:a", "96k", "-ac", "2",
+        "-movflags", "+faststart",
+        target,
+    ]
+
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=600)
+
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log.warning("Dumaloq video tayyorlanmadi: %s", error)
+        raise DownloadFailed("unknown") from error
+
+    if result.returncode != 0 or not os.path.isfile(target) or not os.path.getsize(target):
+        details = result.stderr.decode("utf-8", "replace").strip()[-300:]
+        log.warning("Dumaloq video tayyorlanmadi (%s): %s", source, details)
+        raise DownloadFailed("unknown")
+
+
+async def send_round(bot, chat_id, source: str):
+    """Faylni dumaloq video qilib yuboradi va file_id ni qaytaradi."""
+    target = os.path.join(DOWNLOAD_DIR, uuid.uuid4().hex + "_round.mp4")
+
+    try:
+        async with round_slots:
+            await asyncio.to_thread(make_round_sync, source, target)
+
+        with open(target, "rb") as file:
+            sent = await bot.send_video_note(
+                chat_id=chat_id, video_note=file, length=ROUND_SIZE, **SEND_TIMEOUTS,
+            )
+
+        result = sent.video_note or sent.video or sent.document
+        return result.file_id if result else None
+
+    finally:
+        if os.path.exists(target):
+            remove_file(target)
+
+
+async def finish_round(bot, chat_id, status, work) -> None:
+    """work() ni bajarib, natija yoki xato xabarini ko'rsatadi."""
+    try:
+        duration = await work()
+
+    except DownloadFailed as error:
+        text = (
+            "❌ Bu videoni dumaloq qilib bo'lmadi."
+            if error.reason == "unknown" else ERROR_TEXTS[error.reason]
+        )
+        await safe_edit(status, text)
+        return
+
+    except BadRequest as error:
+        log.warning("Dumaloq video yuborilmadi: %s", error)
+        # Premium foydalanuvchilar dumaloq video qabul qilishni yopib qo'yishi mumkin
+        forbidden = "forbidden" in str(error).lower()
+        await safe_edit(status, (
+            "🔒 Telegram sozlamalaringizda ovozli va dumaloq xabarlar yopilgan.\n"
+            "Maxfiylik bo'limida ruxsat berib, qayta urinib ko'ring."
+        ) if forbidden else GENERIC_ERROR_TEXT)
+        return
+
+    except Exception:
+        log.exception("Dumaloq videoda xatolik")
+        await safe_edit(status, GENERIC_ERROR_TEXT)
+        return
+
+    stats.count("round")
+
+    if duration > ROUND_MAX_SECONDS:
+        await safe_edit(
+            status,
+            "✂️ Dumaloq video 1 daqiqadan uzun bo'la olmaydi, "
+            "shuning uchun birinchi daqiqasi olindi.",
+        )
+    else:
+        await safe_delete(status)
+
+
+async def handle_round(update: Update, context: ContextTypes.DEFAULT_TYPE, media):
+    """Foydalanuvchi yuborgan oddiy videoni dumaloq qilib qaytaradi."""
+    message = update.effective_message
+
+    if (media.file_size or 0) > MAX_INCOMING_FILE:
+        await message.reply_text(
+            "📦 Video 20 MB dan katta, Telegram botga uni olishga ruxsat bermaydi.\n"
+            "Qisqaroq yoki siqilgan video yuboring."
+        )
+        return
+
+    status = await message.reply_text("⚪️ Dumaloq video tayyorlanmoqda...")
+
+    async def work():
+        source = os.path.join(DOWNLOAD_DIR, uuid.uuid4().hex + ".input")
+
+        try:
+            telegram_file = await context.bot.get_file(media.file_id)
+            await telegram_file.download_to_drive(source)
+            await send_round(context.bot, message.chat_id, source)
+        finally:
+            if os.path.exists(source):
+                remove_file(source)
+
+        return seconds(getattr(media, "duration", None) or 0)
+
+    await finish_round(context.bot, message.chat_id, status, work)
+
+
+async def deliver_round(bot, chat_id, key: str, url: str) -> None:
+    """Yuklangan video tagidagi «Dumaloq» tugmasi."""
+    status = await bot.send_message(chat_id, "⚪️ Dumaloq video tayyorlanmoqda...")
+
+    async def work():
+        async with locks.hold("round:" + key):
+            entry = media_db.get(key) or {}
+            duration = entry.get("duration") or 0
+
+            if entry.get("round_id"):
+                try:
+                    await bot.send_video_note(chat_id=chat_id, video_note=entry["round_id"])
+                    return duration
+                except Exception as error:
+                    log.warning("round_id ishlamadi, qayta tayyorlanadi: %s", error)
+                    update_media(key, round_id=None)
+
+            source = find_cached_file(key)
+
+            if not source:
+                # Dumaloq video kichik, shuning uchun past sifatlisi yetarli
+                small_key = video_cache_key(url, "360")
+
+                async with locks.hold(small_key):
+                    source = find_cached_file(small_key)
+
+                    if not source:
+                        items, _ = await asyncio.to_thread(
+                            download_post_sync, url, small_key,
+                            detect_platform(url), VIDEO_QUALITIES["360"],
+                        )
+                        source = next((path for path, kind in items if kind == "video"), None)
+
+            if not source:
+                raise DownloadFailed("not_found")
+
+            round_id = await send_round(bot, chat_id, source)
+            update_media(key, round_id=round_id)
+            return duration
+
+    await finish_round(bot, chat_id, status, work)
+
+
+# =========================================================
 # ADMIN: STATISTIKA VA XABAR TARQATISH
 # =========================================================
 
@@ -2570,7 +2755,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def handle_media_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Ovozli xabar, audio va dumaloq video; admin uchun esa tarqatiladigan xabar."""
+    """Ovozli xabar va audio qidiruvga, oddiy video dumaloq qilishga boradi.
+
+    Admin xabar tarqatayotgan bo'lsa, bu tarqatiladigan xabar hisoblanadi.
+    """
     message = update.effective_message
 
     if not message:
@@ -2582,9 +2770,21 @@ async def handle_media_message(update: Update, context: ContextTypes.DEFAULT_TYP
         await receive_broadcast_draft(update)
         return
 
+    if message.chat.type != "private":
+        return
+
+    video = message.video or message.animation
+
+    if not video and message.document and (message.document.mime_type or "").startswith("video/"):
+        video = message.document
+
+    if video:
+        await run_job(update, message.reply_text, handle_round, update, context, video)
+        return
+
     media = message.voice or message.audio or message.video_note
 
-    if not media or message.chat.type != "private":
+    if not media:
         return
 
     await run_job(update, message.reply_text, handle_voice, update, context, media)
@@ -2729,6 +2929,18 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await safe_answer(query, "Bekor qilindi")
             await safe_edit(query.message, "❌ Xabar tarqatish bekor qilindi.")
 
+        return
+
+    # --- Dumaloq video ---
+    if data.startswith("rnd:") and CACHE_KEY_PATTERN.match(data[4:]):
+        url = (media_db.get(data[4:]) or {}).get("url")
+
+        if not url:
+            await alert(EXPIRED_TEXT)
+            return
+
+        await safe_answer(query)
+        await run_job(update, notify, deliver_round, context.bot, chat.id, data[4:], url)
         return
 
     # --- Musiqa: qidiruv natijasi yoki video tagidagi tugma ---
