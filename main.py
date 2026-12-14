@@ -1029,6 +1029,21 @@ def skip_live(info, *, incomplete=False):
     return "live" if info.get("is_live") else None
 
 
+def skip_live_and_images(info, *, incomplete=False):
+    """Karuseldagi rasmlarni o'tkazib yuboradi, ularni o'zimiz yuklaymiz.
+
+    Aks holda yt-dlp birinchi rasmda "No video formats found" deb butun
+    postni to'xtatadi: yuklash paytida ignore_no_formats_error ishlamaydi.
+    """
+    if info.get("is_live"):
+        return "live"
+
+    if not incomplete and not info.get("url") and not info.get("requested_formats"):
+        return "image"
+
+    return None
+
+
 def skip_live_and_long(info, *, incomplete=False):
     if info.get("is_live"):
         return "live"
@@ -1214,7 +1229,7 @@ def download_post_sync(url: str, key: str, platform: str, max_side: int = MAX_VI
         "outtmpl": os.path.join(CACHE_DIR, key + "%(playlist_index&_{}|)s.%(ext)s"),
         "merge_output_format": "mp4",
         "max_filesize": MAX_UPLOAD_SIZE,
-        "match_filter": skip_live,
+        "match_filter": skip_live_and_images if allow_images else skip_live,
         "noplaylist": not album,
         "playlist_items": f"1-{MAX_ALBUM_ITEMS}",
         "ignore_no_formats_error": allow_images,
