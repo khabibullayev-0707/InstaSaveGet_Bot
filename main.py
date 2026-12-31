@@ -33,7 +33,7 @@ from telegram import (
     LinkPreviewOptions,
     Update,
 )
-from telegram.error import BadRequest, Forbidden, RetryAfter
+from telegram.error import BadRequest, Conflict, Forbidden, RetryAfter
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -255,6 +255,10 @@ ERROR_TEXTS = {
         "🌍 Sayt bu postni bot serveri joylashgan mamlakatga ko'rsatmayapti.\n"
         "Boshqa post bilan urinib ko'ring."
     ),
+    "youtube_check": (
+        "🤖 YouTube bu videoni bot serveriga bermadi.\n"
+        "Qo'shiq nomini yozib, ro'yxatdan boshqa variantini tanlab ko'ring."
+    ),
     "no_audio": "🔇 Bu videoda ovoz yo'q.",
     "live": "🔴 Jonli efirni yuklab bo'lmaydi.",
     "unknown": (
@@ -328,7 +332,7 @@ def classify_download_error(message: str) -> str:
 
     # YouTube server manzilini shubhali deb topganda shunday javob beradi
     if "not a bot" in text:
-        return "rate_limit"
+        return "youtube_check"
 
     if any(word in text for word in (
         "login", "sign in", "private", "cookies", "authentic", "registered users",
@@ -2973,7 +2977,15 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
-    log.error("Bot xatosi", exc_info=context.error)
+    error = context.error
+
+    # Kompyuter uxlab turganda navbat serverga o'tgan bo'lishi mumkin: qaytarib olamiz
+    if isinstance(error, Conflict) and "webhook" in str(error).lower() and not webhook_settings():
+        log.info("Navbat serverda ekan, kompyuterga qaytarilmoqda")
+        await context.bot.delete_webhook()
+        return
+
+    log.error("Bot xatosi", exc_info=error)
 
 
 # =========================================================
@@ -3051,6 +3063,23 @@ def webhook_settings():
     }
 
 
+def server_has_turn(webhook_url: str) -> bool:
+    """Navbat serverdami? Webhook o'chiq bo'lsa, bot kompyuterda ishlayapti.
+
+    Navbatni serverga takeover.py o'tkazadi.
+    """
+    try:
+        response = requests.get(
+            f"https://api.telegram.org/bot{BOT_TOKEN}/getWebhookInfo", timeout=20,
+        )
+        return response.json()["result"].get("url") == webhook_url
+
+    except Exception as error:
+        # Xato matnida token bo'lishi mumkin
+        log.warning("Navbatni tekshirib bo'lmadi: %s", type(error).__name__)
+        return False
+
+
 def main():
     if not BOT_TOKEN:
         sys.exit(
@@ -3104,6 +3133,10 @@ def main():
     webhook = webhook_settings()
 
     if webhook:
+        if not server_has_turn(webhook["webhook_url"]):
+            log.info("Bot kompyuterda ishlayapti, server kutib turadi")
+            return
+
         # Hosting dasturni veb-sayt sifatida ishga tushirganda: Telegram
         # xabarlarni o'zi shu manzilga yuboradi va uxlab qolgan botni uyg'otadi
         log.info("Bot webhook rejimida ishga tushdi (port %s)", webhook["port"])
