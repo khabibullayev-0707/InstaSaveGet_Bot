@@ -1,5 +1,5 @@
 python-telegram-bot[webhooks]>=20.8
-yt-dlp[default]
+yt-dlp[default]>=2026.12.12
 requests>=2.31
 python-dotenv>=1.0
 

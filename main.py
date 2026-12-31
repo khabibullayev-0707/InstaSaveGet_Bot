@@ -301,11 +301,19 @@ class DownloadFailed(Exception):
         self.reason = reason
 
 
+RATE_LIMIT_PATTERN = re.compile(
+    r"\brate[- ]?limit|http error 429|too many requests|try again later",
+)
+
+
 def classify_download_error(message: str) -> str:
     text = message.lower()
 
+    # Faqat aniq iboralar qidiriladi: post raqamining o'zida ham 429 yoki 404 uchrashi mumkin
+    rate_limited = bool(RATE_LIMIT_PATTERN.search(text))
+
     # Instagram ko'pincha ikkala sababni bitta xabarda aytadi
-    if "login" in text and "rate" in text:
+    if "login" in text and rate_limited:
         return "restricted"
 
     # O'chirilgan va yopiq postlar uchun Instagram bir xil javob beradi
@@ -327,11 +335,11 @@ def classify_download_error(message: str) -> str:
     )):
         return "private"
 
-    if any(word in text for word in ("rate", "429", "try again later", "too many")):
+    if rate_limited:
         return "rate_limit"
 
     if any(word in text for word in (
-        "404", "not found", "unsupported url", "unavailable", "no video",
+        "http error 404", "not found", "unsupported url", "unavailable", "no video",
     )):
         return "not_found"
 
