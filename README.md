@@ -58,6 +58,12 @@ Yuklashlar ro'yxatida qaysi video yuklangani bor, lekin uni kim yuklagani yo'q.
    python main.py
    ```
 
+## Windows'da doimiy ishlatish
+
+`start_bot.cmd` faylini ikki marta bosing va oynasini ochiq qoldiring. Bot
+to'xtab qolsa, 10 soniyadan keyin o'zi qayta yoqiladi, ikkinchi nusxasi esa
+yoqilmaydi. Yozuvlar `data/bot.log` faylida.
+
 ## Hostingda ishga tushirish (webhook rejimi)
 
 Bot sukut bo'yicha polling rejimida ishlaydi. Uni dasturni veb-sayt sifatida
