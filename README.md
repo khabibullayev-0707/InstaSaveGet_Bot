@@ -77,6 +77,13 @@ WEBHOOK_URL=https://sizning-manzilingiz
 Port va IP hosting bergan `PORT` va `IP` o'zgaruvchilaridan olinadi. Shunda
 Telegram xabarlarni shu manzilga o'zi yuboradi va uxlab qolgan botni uyg'otadi.
 
+## Kompyuter va server navbat bilan
+
+Bitta token bilan bot bir vaqtda faqat bitta joyda ishlaydi. Kompyuterdagi bot
+yoqilsa, navbat unga o'tadi. U o'chsa, serverda har 5 daqiqada ishga tushadigan
+`takeover.py` javobsiz xabarni ko'rib, navbatni serverga qaytaradi. Buning uchun
+serverdagi `.env` faylida `WEBHOOK_URL` ham bo'lishi kerak.
+
 ## Qanday ishlaydi
 
 - Video va musiqa `yt-dlp` orqali yuklanadi, qidiruv YouTube'da bajariladi.
